@@ -1,0 +1,58 @@
+name: Zbuduj FORMA APK
+on:
+  workflow_dispatch:
+  push:
+    paths: [index.html, .github/workflows/apk.yml]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Przygotuj projekt
+        run: |
+          mkdir -p app/www && cp index.html app/www/ && cd app
+          npm init -y
+          npm i @capacitor/core@9 @capacitor/cli@9 @capacitor/android@9 @capacitor/local-notifications@9 @capacitor/filesystem@9 @capacitor/share@9 
+@capgo/background-geolocation@9
+          echo '{"appId":"io.github.moryss91.forma","appName":"FORMA","webDir":"www","android":{"useLegacyBridge":true},"plugins":{"LocalNotifications":{"smallIcon":"ic_stat_forma","iconColor":"#A6D61F"}}}' > capacitor.config.json
+          npx cap add android
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#</manifest>#<uses-permission 
+android:name="android.permission.USE_EXACT_ALARM"/><uses-permission android:name="android.permission.VIBRATE"/></manifest>#' $M
+          sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/" android/app/build.gradle
+          R=android/app/src/main/res
+          rm -rf $R/mipmap-anydpi-v26
+          for s in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+            for n in ic_launcher ic_launcher_round; 
+do
+              convert ../icon-512.png -resize ${s#*:}x${s#*:} $R/mipmap-${s%:*}/$n.png
+            done
+          done
+          echo '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#FFFFFF" android:pathData="M7,4h12l-1,4h-7l-0.7,2.5h6l-1,3.5h-6L8,20H4z"/></vector>' > 
+$R/drawable/ic_stat_forma.xml
+          npx cap sync android
+      - name: Zbuduj i podpisz
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+        run: |
+          test -n "$KEYSTORE" || { echo "Brak sekretu KEYSTORE"; exit 1; }
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/forma.p12"
+          cd app/android
+          ./gradlew assembleRelease 
+-Pandroid.injected.signing.store.file="$RUNNER_TEMP/forma.p12" -Pandroid.injected.signing.store.password=formaklucz -Pandroid.injected.signing.key.alias=forma -Pandroid.injected.signing.key.password=formaklucz
+          cp "$(find app/build/outputs/apk -name '*.apk' | head -1)" "$GITHUB_WORKSPACE/FORMA.apk"
+      - name: Opublikuj APK
+        env:
+          GH_TOKEN: ${{ 
+github.token }}
+        run: gh release create "apk-${{ github.run_number }}-${{ github.run_attempt }}" FORMA.apk --title "FORMA ${{ github.run_number }}" --notes "Pobierz FORMA.apk i zainstaluj."
